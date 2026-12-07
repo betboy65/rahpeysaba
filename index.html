@@ -6733,7 +6733,11 @@
             g: gender,
             pnr
           }));
-          const waPhone = toEnDigits(ppWhatsappNum).replace(/^0/, '98').replace(/\D/g, '');
+          let waPhone = toEnDigits(ppWhatsappNum).replace(/\D/g, '');
+          if (waPhone.startsWith('0098')) waPhone = waPhone.slice(2);
+          else if (waPhone.startsWith('0')) waPhone = '98' + waPhone.slice(1);
+          else if (waPhone.length === 10 && waPhone.startsWith('9')) waPhone = '98' + waPhone;
+          const smsPhone = waPhone.startsWith('98') ? ('0' + waPhone.slice(2)) : waPhone;
           const waText =
             'سلام، درخواست رزرو صندلی دارم:\n' +
             'کد رهگیری: ' + pnr + '\n' +
@@ -6744,7 +6748,8 @@
             'شماره صندلی: ' + selArr.join('، ') + '\n' +
             'مبلغ: ' + formatMoney(total, true) + '\n' +
             'کد ثبت سریع در سیستم:\n' + bookingToken;
-          const waHref = 'https://wa.me/' + waPhone + '?text=' + encodeURIComponent(waText);
+          const waHref = 'https://api.whatsapp.com/send?phone=' + waPhone + '&text=' + encodeURIComponent(waText);
+          const smsHref = 'sms:' + smsPhone + '?body=' + encodeURIComponent(waText);
 
           document.getElementById('pp-booking-form-wrap').style.display = 'none';
           const sucWrap = document.getElementById('pp-success-wrap');
@@ -6766,10 +6771,22 @@
                   '</div>'
                 : '') +
               '<div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">' +
-                '<a href="' + waHref + '" target="_blank" rel="noopener" class="btn btn-whatsapp" style="width:100%; text-decoration:none; justify-content:center;">💬 ارسال فیش واریزی در واتساپ دفتر</a>' +
+                '<a href="' + waHref + '" target="_blank" rel="noopener" class="btn btn-whatsapp" style="width:100%; text-decoration:none; justify-content:center;">💬 ارسال درخواست و فیش در واتساپ دفتر</a>' +
+                '<a href="' + smsHref + '" class="btn btn-purple" style="width:100%; text-decoration:none; justify-content:center;">📩 ارسال درخواست رزرو با پیامک (بدون فیلترشکن)</a>' +
+                '<button type="button" id="pp-btn-copy-booking" class="btn btn-primary" style="width:100%;">📋 کپی متن و کد رزرو (برای واتساپ / ایتا / روبیکا)</button>' +
                 '<button type="button" id="pp-btn-new-booking" class="btn btn-outline" style="width:100%;">ثبت رزرو جدید</button>' +
               '</div>' +
             '</div>';
+          document.getElementById('pp-btn-copy-booking').addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(waText);
+              showToast('📋 متن و کد رزرو کپی شد! در واتساپ یا پیام‌رسان دفتر پیست و ارسال کنید.', 'success');
+            } catch (e) {
+              const ta = document.createElement('textarea');
+              ta.value = waText; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+              showToast('📋 متن و کد رزرو کپی شد!', 'success');
+            }
+          });
           document.getElementById('pp-btn-new-booking').addEventListener('click', () => {
             ppSelectedSeats.clear();
             document.getElementById('pp-inp-name').value = '';
