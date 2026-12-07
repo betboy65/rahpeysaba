@@ -1453,6 +1453,22 @@
       text-align: center;
       margin: 10px 0;
     }
+    .pp-pax-card {
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 8px;
+    }
+    .pp-pax-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 800;
+      color: #1e3a8a;
+      margin-bottom: 6px;
+    }
     .pp-success-box {
       background: #ecfdf5;
       border: 2px solid #10b981;
@@ -3026,6 +3042,23 @@
             <label for="pub-reserve-mins">مهلت رزرو موقت مسافر (دقیقه)</label>
             <input type="number" id="pub-reserve-mins" min="5" max="1440" step="5" dir="ltr" style="text-align:center;" value="30" />
           </div>
+          <div class="field-group" style="grid-column: span 2; background:#f0f9ff; border:1px solid #bae6fd; border-radius:10px; padding:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+              <strong style="font-size:12px; color:#0369a1;">⚡ همگام‌سازی آنی ظرفیت با سایت رزرو آنلاین (از طریق GitHub — بدون تحریم)</strong>
+              <button type="button" id="btn-gh-sync-now" class="btn btn-primary btn-sm">🔄 همگام‌سازی الان</button>
+            </div>
+            <div class="form-grid-2">
+              <div class="field-group">
+                <label for="pub-gh-repo">نام مخزن گیت‌هاب (owner/repo)</label>
+                <input type="text" id="pub-gh-repo" dir="ltr" style="text-align:left; font-family:monospace; font-size:12px;" placeholder="betboy65/rahpeysaba" />
+              </div>
+              <div class="field-group">
+                <label for="pub-gh-token">توکن دسترسی گیت‌هاب (فقط روی سیستم شما ذخیره می‌شود)</label>
+                <input type="password" id="pub-gh-token" dir="ltr" style="text-align:left; font-family:monospace; font-size:12px;" placeholder="ghp_xxxxxxxxxxxx" />
+              </div>
+            </div>
+            <div id="pub-gh-sync-hint" style="font-size:11px; color:#0c4a6e; margin-top:4px;">با وارد کردن مخزن و توکن، به محض هر رزرو یا فروش روی سیستم شما، نقشه سایت رزرو آنلاین در ۱ ثانیه خودکار آپدیت می‌شود (بدون ارسال هیچ نام یا شماره تلفنی).</div>
+          </div>
           <div class="field-group" style="grid-column: span 2;">
             <label for="pub-generated-link">لینک آماده اشتراک‌گذاری برای مسافر (بدون نیاز به Firebase و بدون تحریم)</label>
             <input type="text" id="pub-generated-link" readonly dir="ltr" style="text-align:left; font-family:monospace; font-size:11.5px; background:#f8fafc;" />
@@ -3092,25 +3125,11 @@
             <div id="pp-selected-summary" style="background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; border-radius:10px; padding:10px; font-size:12.5px; margin-bottom:12px;">
               لطفاً ابتدا یک یا چند صندلی خالی را از نقشه انتخاب کنید.
             </div>
-            <div class="form-grid-2">
-              <div class="field-group" style="grid-column: span 2;">
-                <label for="pp-inp-name">نام و نام خانوادگی مسافر *</label>
-                <input type="text" id="pp-inp-name" placeholder="مثلاً علی رضایی" />
-              </div>
+            <div id="pp-pax-list-wrap"></div>
+            <div class="form-grid-2" style="margin-top:6px;">
               <div class="field-group">
-                <label for="pp-inp-mobile">شماره موبایل *</label>
+                <label for="pp-inp-mobile">شماره موبایل هماهنگی / سرگروه *</label>
                 <input type="tel" id="pp-inp-mobile" dir="ltr" style="text-align:center;" placeholder="0914xxxxxxx" />
-              </div>
-              <div class="field-group">
-                <label for="pp-inp-gender">جنسیت</label>
-                <select id="pp-inp-gender">
-                  <option value="male">آقا (مرد)</option>
-                  <option value="female">خانم (زن)</option>
-                </select>
-              </div>
-              <div class="field-group">
-                <label for="pp-inp-nid">کد ملی / گذرنامه (اختیاری)</label>
-                <input type="text" id="pp-inp-nid" dir="ltr" style="text-align:center;" placeholder="کد ملی یا پاسپورت" />
               </div>
               <div class="field-group">
                 <label for="pp-inp-boarding">محل سوار شدن (اختیاری)</label>
@@ -3207,7 +3226,8 @@
         cardHolder: 'هادی وهاب زاده',
         publicBaseUrl: '',
         publicWhatsapp: '09147982507',
-        publicReserveMinutes: 30
+        publicReserveMinutes: 30,
+        ghRepo: ''
       };
 
       const SEAT_LAYOUTS = {
@@ -3859,6 +3879,7 @@
         }
         mirrorAutoSnapshot();
         scheduleCloudPush();
+        scheduleGithubLivePush();
       }
 
       function loadCloudConfig() {
@@ -6276,12 +6297,125 @@
       }
 
 
+      /* ================= همگام‌سازی آنی ظرفیت روی GitHub (بدون تحریم) ================= */
+      const LS_GH_TOKEN = 'rahpeysaba_gh_token_v1';
+      let ghLivePushTimer = null;
+      let ghLastSha = null;
+      let ghPushInFlight = false;
+
+      function getGhToken() {
+        try { return (localStorage.getItem(LS_GH_TOKEN) || '').trim(); } catch (e) { return ''; }
+      }
+      function setGhToken(tok) {
+        try { localStorage.setItem(LS_GH_TOKEN, (tok || '').trim()); } catch (e) {}
+      }
+      function buildPublicLivePayload() {
+        const comp = getActiveCompany();
+        const openServices = servicesStore.list.filter(s => !s.locked).map(svc => {
+          const layout = getServiceLayout(svc);
+          let seatMapStr = '';
+          for (let i = 1; i <= layout.capacity; i++) {
+            const st = svc.seats[i];
+            if (!st || st.status === 'available') seatMapStr += '0';
+            else if (st.status === 'sold' || st.status === 'reserved') seatMapStr += (st.gender === 'female' ? 'F' : 'M');
+            else seatMapStr += 'X';
+          }
+          return {
+            id: svc.id,
+            origin: svc.origin,
+            destination: svc.destination,
+            date: svc.date,
+            time: svc.time,
+            price: Number(svc.price) || 0,
+            layout: svc.layout || 'vip25',
+            seats: seatMapStr
+          };
+        });
+        return {
+          updatedAt: Date.now(),
+          companyName: comp.name || 'شرکت بین المللی ره پی صبا',
+          showCardOnTicket: cal.showCardOnTicket !== false,
+          cardNumber: cal.showCardOnTicket !== false ? (cal.cardNumber || '') : '',
+          cardHolder: cal.showCardOnTicket !== false ? (cal.cardHolder || '') : '',
+          whatsapp: cal.publicWhatsapp || '09147982507',
+          reserveMinutes: cal.publicReserveMinutes || 30,
+          services: openServices
+        };
+      }
+
+      function scheduleGithubLivePush() {
+        if (ppModeActive && !ppIsPreview) return;
+        const repo = (cal.ghRepo || '').trim();
+        const tok = getGhToken();
+        if (!repo || !tok || !repo.includes('/')) return;
+        if (ghLivePushTimer) clearTimeout(ghLivePushTimer);
+        ghLivePushTimer = setTimeout(() => { pushLiveSeatsToGithub(true); }, 600);
+      }
+
+      async function pushLiveSeatsToGithub(silent) {
+        const repo = (cal.ghRepo || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+        const tok = getGhToken();
+        if (!repo || !repo.includes('/') || !tok) {
+          if (!silent) showToast('ابتدا نام مخزن (مثلاً betboy65/rahpeysaba) و توکن گیت‌هاب را وارد کنید.', 'error');
+          return false;
+        }
+        if (ghPushInFlight) return false;
+        ghPushInFlight = true;
+        const apiUrl = 'https://api.github.com/repos/' + repo + '/contents/live_seats.json';
+        const headers = {
+          'Authorization': 'Bearer ' + tok,
+          'Accept': 'application/vnd.github+json',
+          'Content-Type': 'application/json'
+        };
+        try {
+          if (!ghLastSha) {
+            const getRes = await fetch(apiUrl + '?t=' + Date.now(), { headers });
+            if (getRes.ok) {
+              const info = await getRes.json();
+              if (info && info.sha) ghLastSha = info.sha;
+            }
+          }
+          const jsonStr = JSON.stringify(buildPublicLivePayload());
+          const contentB64 = btoa(unescape(encodeURIComponent(jsonStr)));
+          const bodyObj = {
+            message: 'Update live seat availability',
+            content: contentB64
+          };
+          if (ghLastSha) bodyObj.sha = ghLastSha;
+          let putRes = await fetch(apiUrl, { method: 'PUT', headers, body: JSON.stringify(bodyObj) });
+          if (putRes.status === 409) {
+            const reGet = await fetch(apiUrl + '?t=' + Date.now(), { headers });
+            if (reGet.ok) {
+              const info = await reGet.json();
+              if (info && info.sha) {
+                ghLastSha = info.sha;
+                bodyObj.sha = ghLastSha;
+                putRes = await fetch(apiUrl, { method: 'PUT', headers, body: JSON.stringify(bodyObj) });
+              }
+            }
+          }
+          if (!putRes.ok) throw new Error('HTTP ' + putRes.status);
+          const putData = await putRes.json();
+          if (putData && putData.content && putData.content.sha) ghLastSha = putData.content.sha;
+          if (!silent) showToast('⚡ ظرفیت صندلی‌ها با موفقیت روی سایت رزرو آنلاین بروزرسانی شد!', 'success');
+          return true;
+        } catch (e) {
+          if (!silent) showToast('خطا در همگام‌سازی با گیت‌هاب: نام مخزن یا توکن (با دسترسی Contents: Read & Write) را بررسی کنید.', 'error');
+          return false;
+        } finally {
+          ghPushInFlight = false;
+        }
+      }
+
       /* ================= پورتال رزرو آنلاین مسافر (سلف‌سرویس) ================= */
       let ppModeActive = false;
       let ppIsPreview = false;
       let ppSelectedSeats = new Set();
+      let ppPaxDrafts = {};
       let ppActiveSvcId = null;
       let ppRemoteEndpoint = '';
+      let ppGhRepo = '';
+      let ppAutoRefreshTimer = null;
       let ppWhatsappNum = '09147982507';
       let ppReserveMins = 30;
       let ppLastRemoteData = null;
@@ -6377,9 +6511,14 @@
         if (svcChoice && svcChoice !== '__ALL__') params.set('svc', svcChoice);
         if (wa) params.set('wa', wa);
         params.set('mins', String(mins));
-        const targetSvc = servicesStore.list.find(s => s.id === svcChoice) || getActiveService();
-        if (targetSvc) {
-          try { params.set('d', encodeServiceSnapshotForUrl(targetSvc)); } catch (e) {}
+        const ghRepo = (document.getElementById('pub-gh-repo') ? document.getElementById('pub-gh-repo').value.trim() : (cal.ghRepo || '').trim()).replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+        if (ghRepo && ghRepo.includes('/')) {
+          params.set('gh', ghRepo);
+        } else {
+          const targetSvc = servicesStore.list.find(s => s.id === svcChoice) || getActiveService();
+          if (targetSvc) {
+            try { params.set('d', encodeServiceSnapshotForUrl(targetSvc)); } catch (e) {}
+          }
         }
         return base + '?' + params.toString();
       }
@@ -6414,7 +6553,10 @@
         try {
           const data = JSON.parse(b64UrlDecodeUtf8(match[1]));
           const svc = servicesStore.list.find(s => s.id === data.svc) || getActiveService();
-          const seatsArr = Array.isArray(data.seats) ? data.seats.map(n => parseInt(n, 10)).filter(n => n > 0) : [];
+          const paxList = Array.isArray(data.pax) && data.pax.length > 0
+            ? data.pax.map(p => ({ seat: parseInt(p.s, 10), name: p.n || 'مسافر آنلاین', g: p.g === 'female' ? 'female' : 'male', nid: p.id || '' })).filter(p => p.seat > 0)
+            : (Array.isArray(data.seats) ? data.seats.map(n => ({ seat: parseInt(n, 10), name: data.name || 'مسافر آنلاین', g: data.g === 'female' ? 'female' : 'male', nid: data.nid || '' })).filter(p => p.seat > 0) : []);
+          const seatsArr = paxList.map(p => p.seat);
           if (seatsArr.length === 0) { showToast('شماره صندلی در کد رزرو نامعتبر است.', 'error'); return; }
           const busy = seatsArr.filter(n => !svc.seats[n] || svc.seats[n].status !== 'available');
           if (busy.length > 0) {
@@ -6425,14 +6567,14 @@
           const mins = Math.max(5, Math.min(1440, parseInt(cal.publicReserveMinutes, 10) || 30));
           const pnr = data.pnr || generatePnr();
           const grpId = 'ONL-' + nowTs;
-          seatsArr.forEach(num => {
-            svc.seats[num] = Object.assign(createEmptySeat(), {
+          paxList.forEach(p => {
+            svc.seats[p.seat] = Object.assign(createEmptySeat(), {
               status: targetStatus === 'sold' ? 'sold' : 'reserved',
-              name: data.name || 'مسافر آنلاین',
+              name: p.name,
               mobile: data.mobile || '',
-              nationalId: data.nid || '',
+              nationalId: p.nid || '',
               boardingPoint: data.bp || '',
-              gender: data.g === 'female' ? 'female' : 'male',
+              gender: p.g,
               paymentMethod: 'transfer',
               pnr,
               groupId: grpId,
@@ -6464,25 +6606,71 @@
         if (waEl) waEl.value = cal.publicWhatsapp || '09147982507';
         const minsEl = document.getElementById('pub-reserve-mins');
         if (minsEl) minsEl.value = cal.publicReserveMinutes || 30;
+        const ghRepoEl = document.getElementById('pub-gh-repo');
+        if (ghRepoEl) ghRepoEl.value = cal.ghRepo || '';
+        const ghTokEl = document.getElementById('pub-gh-token');
+        if (ghTokEl) ghTokEl.value = getGhToken();
         refreshPublicLinkModalUi();
         openModal('modal-public-booking');
       }
 
-      async function ppFetchLiveData() {
-        if (!ppRemoteEndpoint) return;
-        try {
-          const res = await fetch(ppRemoteEndpoint, { method: 'GET' });
-          if (!res.ok) return;
-          const remote = await res.json();
-          if (remote && remote.servicesStore && Array.isArray(remote.servicesStore.list)) {
-            ppLastRemoteData = remote;
-            remote.servicesStore.list = remote.servicesStore.list.map(normalizeService);
-            servicesStore = remote.servicesStore;
-            if (remote.cal && typeof remote.cal === 'object') {
-              cal = Object.assign({}, DEFAULT_CAL, remote.cal);
-            }
+      function applyPublicLivePayload(live) {
+        if (!live || !Array.isArray(live.services) || live.services.length === 0) return false;
+        const list = live.services.map(item => {
+          const layoutKey = SEAT_LAYOUTS[item.layout] ? item.layout : 'vip25';
+          const cap = SEAT_LAYOUTS[layoutKey].capacity;
+          const seats = createEmptySeats(cap);
+          const sStr = String(item.seats || '');
+          for (let i = 1; i <= cap; i++) {
+            const ch = sStr[i - 1] || '0';
+            if (ch === 'M') seats[i] = Object.assign(createEmptySeat(), { status: 'sold', gender: 'male' });
+            else if (ch === 'F') seats[i] = Object.assign(createEmptySeat(), { status: 'sold', gender: 'female' });
+            else if (ch === 'X') seats[i] = Object.assign(createEmptySeat(), { status: 'blocked' });
           }
-        } catch (e) {}
+          return {
+            id: item.id,
+            origin: item.origin || 'مبدا',
+            destination: item.destination || 'مقصد',
+            date: item.date || '',
+            time: item.time || '',
+            price: Number(item.price) || 0,
+            layout: layoutKey,
+            seats,
+            locked: false
+          };
+        });
+        servicesStore = { activeId: ppActiveSvcId || list[0].id, list };
+        if (live.companyName && companiesDb.length > 0) companiesDb[0].name = live.companyName;
+        if (live.cardNumber !== undefined) cal.cardNumber = live.cardNumber;
+        if (live.cardHolder !== undefined) cal.cardHolder = live.cardHolder;
+        cal.showCardOnTicket = live.showCardOnTicket !== false && !!(cal.cardNumber || cal.cardHolder);
+        if (live.whatsapp) ppWhatsappNum = live.whatsapp;
+        if (live.reserveMinutes) ppReserveMins = live.reserveMinutes;
+        return true;
+      }
+
+      async function ppFetchLiveData() {
+        if (ppIsPreview) return;
+        if (ppGhRepo) {
+          try {
+            const apiRes = await fetch('https://api.github.com/repos/' + ppGhRepo + '/contents/live_seats.json?t=' + Date.now(), {
+              headers: { 'Accept': 'application/vnd.github+json' }
+            });
+            if (apiRes.ok) {
+              const meta = await apiRes.json();
+              if (meta && meta.content) {
+                const rawJson = decodeURIComponent(escape(atob(meta.content.replace(/\s+/g, ''))));
+                if (applyPublicLivePayload(JSON.parse(rawJson))) return;
+              }
+            }
+          } catch (e) {}
+          try {
+            const fallbackRes = await fetch('live_seats.json?t=' + Date.now());
+            if (fallbackRes.ok) {
+              applyPublicLivePayload(await fallbackRes.json());
+            }
+          } catch (e) {}
+        }
       }
 
       function getPpActiveService() {
@@ -6576,13 +6764,46 @@
         const selArr = Array.from(ppSelectedSeats).sort((a, b) => a - b);
         if (sumEl) {
           if (selArr.length === 0) {
-            sumEl.innerHTML = 'لطفاً ابتدا یک یا چند صندلی خالی را از نقشه اتوبوس انتخاب کنید.';
+            sumEl.innerHTML = 'لطفاً ابتدا یک یا چند صندلی خالی را از نقشه اتوبوس انتخاب کنید (برای رزرو گروهی، همه صندلی‌ها را انتخاب کنید).';
           } else {
             const total = selArr.length * (Number(svc.price) || 0);
             sumEl.innerHTML =
-              '<div>صندلی‌های انتخاب‌شده: <strong>' + selArr.join('، ') + '</strong> (' + selArr.length + ' صندلی)</div>' +
-              '<div style="margin-top:4px;">مبلغ قابل پرداخت: <strong style="color:#059669; font-size:14px;">' + escapeHtml(formatMoney(total, true)) + '</strong></div>' +
+              '<div>صندلی‌های انتخاب‌شده: <strong>' + selArr.join('، ') + '</strong> (' + selArr.length + ' نفر)</div>' +
+              '<div style="margin-top:4px;">مبلغ کل قابل پرداخت: <strong style="color:#059669; font-size:14px;">' + escapeHtml(formatMoney(total, true)) + '</strong></div>' +
               '<div style="margin-top:3px; font-size:11px; color:#475569;">⏳ مهلت تکمیل واریز پس از ثبت رزرو: ' + ppReserveMins + ' دقیقه</div>';
+          }
+        }
+
+        const paxWrap = document.getElementById('pp-pax-list-wrap');
+        if (paxWrap) {
+          if (selArr.length === 0) {
+            paxWrap.innerHTML = '';
+          } else {
+            paxWrap.innerHTML = selArr.map((seatNum, idx) => {
+              const d = ppPaxDrafts[seatNum] || { name: '', gender: 'male', nid: '' };
+              return '<div class="pp-pax-card" data-pp-card="' + seatNum + '">' +
+                '<div class="pp-pax-card-head">' +
+                  '<span>👤 مشخصات مسافر صندلی ' + seatNum + (selArr.length > 1 ? (' (نفر ' + (idx + 1) + ')') : '') + '</span>' +
+                '</div>' +
+                '<div class="form-grid-2">' +
+                  '<div class="field-group" style="grid-column: span 2;">' +
+                    '<label>نام و نام خانوادگی مسافر صندلی ' + seatNum + ' *</label>' +
+                    '<input type="text" class="pp-pax-name" data-seat="' + seatNum + '" value="' + escapeHtml(d.name) + '" placeholder="مثلاً علی رضایی" />' +
+                  '</div>' +
+                  '<div class="field-group">' +
+                    '<label>جنسیت</label>' +
+                    '<select class="pp-pax-gender" data-seat="' + seatNum + '">' +
+                      '<option value="male"' + (d.gender !== 'female' ? ' selected' : '') + '>آقا (مرد)</option>' +
+                      '<option value="female"' + (d.gender === 'female' ? ' selected' : '') + '>خانم (زن)</option>' +
+                    '</select>' +
+                  '</div>' +
+                  '<div class="field-group">' +
+                    '<label>کد ملی / گذرنامه (اختیاری)</label>' +
+                    '<input type="text" class="pp-pax-nid" data-seat="' + seatNum + '" dir="ltr" style="text-align:center;" value="' + escapeHtml(d.nid) + '" placeholder="کد ملی یا پاسپورت" />' +
+                  '</div>' +
+                '</div>' +
+              '</div>';
+            }).join('');
           }
         }
 
@@ -6610,10 +6831,22 @@
         document.getElementById('pp-success-wrap').style.display = 'none';
         document.getElementById('pp-btn-exit-preview').style.display = ppIsPreview ? 'inline-flex' : 'none';
 
+        ppPaxDrafts = {};
+        ppGhRepo = '';
+        if (ppAutoRefreshTimer) { clearInterval(ppAutoRefreshTimer); ppAutoRefreshTimer = null; }
+
         if (params) {
           ppActiveSvcId = params.get('svc') || null;
           ppWhatsappNum = params.get('wa') || cal.publicWhatsapp || '09147982507';
           ppReserveMins = Math.max(5, Math.min(1440, parseInt(params.get('mins'), 10) || cal.publicReserveMinutes || 30));
+          const ghParam = (params.get('gh') || '').trim();
+          if (ghParam && ghParam.includes('/')) {
+            ppGhRepo = ghParam;
+          } else if (window.location.hostname && window.location.hostname.endsWith('.github.io')) {
+            const ghUser = window.location.hostname.replace('.github.io', '');
+            const seg = (window.location.pathname || '').split('/').filter(Boolean)[0];
+            if (ghUser && seg) ppGhRepo = ghUser + '/' + seg;
+          }
           const snapEnc = params.get('d');
           if (snapEnc) {
             try {
@@ -6632,15 +6865,21 @@
           ppActiveSvcId = (selSvc && selSvc.value && selSvc.value !== '__ALL__') ? selSvc.value : servicesStore.activeId;
           ppWhatsappNum = (document.getElementById('pub-whatsapp') ? document.getElementById('pub-whatsapp').value.trim() : '') || cal.publicWhatsapp || '09147982507';
           ppReserveMins = Math.max(5, Math.min(1440, parseInt(document.getElementById('pub-reserve-mins') ? document.getElementById('pub-reserve-mins').value : cal.publicReserveMinutes, 10) || 30));
-          ppRemoteEndpoint = (cloudConfig.enabled && getCloudEndpoint()) ? getCloudEndpoint() : '';
+          ppRemoteEndpoint = '';
         }
 
         document.getElementById('login-gate').style.display = 'none';
         document.getElementById('app-root').style.display = 'none';
         document.getElementById('passenger-portal-root').classList.add('active');
 
-        if (ppRemoteEndpoint && !ppIsPreview) {
+        if (ppGhRepo && !ppIsPreview) {
           await ppFetchLiveData();
+          ppAutoRefreshTimer = setInterval(async () => {
+            const ae = document.activeElement;
+            if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT')) return;
+            await ppFetchLiveData();
+            renderPassengerPortal();
+          }, 10000);
         }
         renderPassengerPortal();
       }
@@ -6649,6 +6888,8 @@
         ppModeActive = false;
         ppIsPreview = false;
         ppSelectedSeats.clear();
+        ppPaxDrafts = {};
+        if (ppAutoRefreshTimer) { clearInterval(ppAutoRefreshTimer); ppAutoRefreshTimer = null; }
         document.getElementById('passenger-portal-root').classList.remove('active');
         updateAuthGateUi();
         renderAll();
@@ -6657,26 +6898,33 @@
       async function submitPassengerOnlineBooking() {
         const selArr = Array.from(ppSelectedSeats).sort((a, b) => a - b);
         if (selArr.length === 0) { showToast('لطفاً حداقل یک صندلی خالی را انتخاب کنید.', 'error'); return; }
-        const name = (document.getElementById('pp-inp-name').value || '').trim();
         const mobile = toEnDigits((document.getElementById('pp-inp-mobile').value || '').trim());
-        const gender = document.getElementById('pp-inp-gender').value || 'male';
-        const nid = toEnDigits((document.getElementById('pp-inp-nid').value || '').trim());
         const boarding = (document.getElementById('pp-inp-boarding').value || '').trim();
-        if (!name) { showToast('لطفاً نام و نام خانوادگی را وارد کنید.', 'error'); return; }
         if (mobile.length < 10) { showToast('لطفاً شماره موبایل معتبر وارد کنید.', 'error'); return; }
+
+        const paxList = [];
+        for (const num of selArr) {
+          const d = ppPaxDrafts[num] || { name: '', gender: 'male', nid: '' };
+          const nm = (d.name || '').trim();
+          if (!nm) {
+            showToast('لطفاً نام و نام خانوادگی مسافر صندلی ' + num + ' را وارد کنید.', 'error');
+            return;
+          }
+          paxList.push({ s: num, n: nm, g: d.gender === 'female' ? 'female' : 'male', id: toEnDigits((d.nid || '').trim()) });
+        }
 
         const btn = document.getElementById('pp-btn-submit');
         btn.disabled = true;
         btn.textContent = 'در حال ثبت رزرو...';
 
         try {
-          if (ppRemoteEndpoint && !ppIsPreview) {
+          if (ppGhRepo && !ppIsPreview) {
             await ppFetchLiveData();
           }
           const svc = getPpActiveService();
           const conflict = selArr.filter(num => !svc.seats[num] || svc.seats[num].status !== 'available');
           if (conflict.length > 0) {
-            showToast('صندلی شماره ' + conflict.join('، ') + ' همین لحظه توسط مسافر دیگری انتخاب شد. لطفاً صندلی دیگری انتخاب کنید.', 'error');
+            showToast('صندلی شماره ' + conflict.join('، ') + ' همین لحظه پُر شد. لطفاً صندلی دیگری انتخاب کنید.', 'error');
             renderPassengerPortal();
             return;
           }
@@ -6686,14 +6934,14 @@
           const pnr = generatePnr();
           const grpId = 'ONL-' + nowTs;
 
-          selArr.forEach(num => {
-            svc.seats[num] = Object.assign(createEmptySeat(), {
+          paxList.forEach(p => {
+            svc.seats[p.s] = Object.assign(createEmptySeat(), {
               status: 'reserved',
-              name,
+              name: p.n,
               mobile,
-              nationalId: nid,
+              nationalId: p.id,
               boardingPoint: boarding,
-              gender,
+              gender: p.g,
               paymentMethod: 'transfer',
               pnr,
               groupId: grpId,
@@ -6703,19 +6951,7 @@
             });
           });
 
-          if (ppRemoteEndpoint && !ppIsPreview) {
-            const payload = Object.assign({}, ppLastRemoteData || {}, {
-              updatedAt: nowTs,
-              clientId: 'passenger_' + nowTs,
-              servicesStore
-            });
-            const putRes = await fetch(ppRemoteEndpoint, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload)
-            });
-            if (!putRes.ok) throw new Error('HTTP ' + putRes.status);
-          } else {
+          if (ppIsPreview) {
             saveServices();
             renderAll();
           }
@@ -6725,12 +6961,9 @@
           const cardHolder = String(cal.cardHolder !== undefined ? cal.cardHolder : DEFAULT_CAL.cardHolder).trim();
           const bookingToken = 'RPSBOOK:' + b64UrlEncodeUtf8(JSON.stringify({
             svc: svc.id,
-            seats: selArr,
-            name,
+            pax: paxList,
             mobile,
-            nid,
             bp: boarding,
-            g: gender,
             pnr
           }));
           let waPhone = toEnDigits(ppWhatsappNum).replace(/\D/g, '');
@@ -6738,15 +6971,16 @@
           else if (waPhone.startsWith('0')) waPhone = '98' + waPhone.slice(1);
           else if (waPhone.length === 10 && waPhone.startsWith('9')) waPhone = '98' + waPhone;
           const smsPhone = waPhone.startsWith('98') ? ('0' + waPhone.slice(2)) : waPhone;
+          const paxLines = paxList.map(p => '• صندلی ' + p.s + ': ' + p.n + ' (' + (p.g === 'female' ? 'خانم' : 'آقا') + (p.id ? (' - کد: ' + p.id) : '') + ')').join('\n');
           const waText =
             'سلام، درخواست رزرو صندلی دارم:\n' +
             'کد رهگیری: ' + pnr + '\n' +
-            'مسافر: ' + name + '\n' +
-            'موبایل: ' + mobile + '\n' +
             'مسیر: ' + svc.origin + ' به ' + svc.destination + '\n' +
             'تاریخ و ساعت: ' + svc.date + ' - ' + svc.time + '\n' +
-            'شماره صندلی: ' + selArr.join('، ') + '\n' +
-            'مبلغ: ' + formatMoney(total, true) + '\n' +
+            'مسافران (' + paxList.length + ' نفر):\n' + paxLines + '\n' +
+            'موبایل هماهنگی: ' + mobile + '\n' +
+            (boarding ? ('محل سوار شدن: ' + boarding + '\n') : '') +
+            'مبلغ کل: ' + formatMoney(total, true) + '\n' +
             'کد ثبت سریع در سیستم:\n' + bookingToken;
           const waHref = 'https://api.whatsapp.com/send?phone=' + waPhone + '&text=' + encodeURIComponent(waText);
           const smsHref = 'sms:' + smsPhone + '?body=' + encodeURIComponent(waText);
@@ -6789,15 +7023,15 @@
           });
           document.getElementById('pp-btn-new-booking').addEventListener('click', () => {
             ppSelectedSeats.clear();
-            document.getElementById('pp-inp-name').value = '';
+            ppPaxDrafts = {};
             document.getElementById('pp-inp-mobile').value = '';
-            document.getElementById('pp-inp-nid').value = '';
             document.getElementById('pp-inp-boarding').value = '';
             document.getElementById('pp-booking-form-wrap').style.display = 'block';
             sucWrap.style.display = 'none';
             renderPassengerPortal();
           });
           ppSelectedSeats.clear();
+          ppPaxDrafts = {};
           renderPassengerPortal();
           showToast('✅ رزرو آنلاین با موفقیت ثبت شد!', 'success');
         } catch (err) {
@@ -9016,13 +9250,15 @@
 
         // لینک رزرو آنلاین مسافر (سلف‌سرویس)
         document.getElementById('btn-public-booking-link').addEventListener('click', openPublicBookingModal);
-        ['pub-sel-service', 'pub-base-url', 'pub-whatsapp', 'pub-reserve-mins'].forEach(id => {
+        ['pub-sel-service', 'pub-base-url', 'pub-whatsapp', 'pub-reserve-mins', 'pub-gh-repo', 'pub-gh-token'].forEach(id => {
           const el = document.getElementById(id);
           if (!el) return;
           el.addEventListener('input', () => {
             cal.publicBaseUrl = (document.getElementById('pub-base-url').value || '').trim();
             cal.publicWhatsapp = (document.getElementById('pub-whatsapp').value || '').trim();
             cal.publicReserveMinutes = Math.max(5, Math.min(1440, parseInt(document.getElementById('pub-reserve-mins').value, 10) || 30));
+            cal.ghRepo = (document.getElementById('pub-gh-repo').value || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+            setGhToken(document.getElementById('pub-gh-token').value || '');
             saveCal();
             refreshPublicLinkModalUi();
           });
@@ -9030,6 +9266,20 @@
             refreshPublicLinkModalUi();
           });
         });
+        document.getElementById('btn-gh-sync-now').addEventListener('click', () => pushLiveSeatsToGithub(false));
+        const ppPaxWrapEl = document.getElementById('pp-pax-list-wrap');
+        if (ppPaxWrapEl) {
+          const syncPaxDraft = e => {
+            const seatNum = parseInt(e.target.getAttribute('data-seat'), 10);
+            if (!seatNum) return;
+            if (!ppPaxDrafts[seatNum]) ppPaxDrafts[seatNum] = { name: '', gender: 'male', nid: '' };
+            if (e.target.classList.contains('pp-pax-name')) ppPaxDrafts[seatNum].name = e.target.value;
+            else if (e.target.classList.contains('pp-pax-gender')) ppPaxDrafts[seatNum].gender = e.target.value;
+            else if (e.target.classList.contains('pp-pax-nid')) ppPaxDrafts[seatNum].nid = e.target.value;
+          };
+          ppPaxWrapEl.addEventListener('input', syncPaxDraft);
+          ppPaxWrapEl.addEventListener('change', syncPaxDraft);
+        }
         document.getElementById('btn-pub-copy').addEventListener('click', async () => {
           const url = document.getElementById('pub-generated-link').value;
           try {
